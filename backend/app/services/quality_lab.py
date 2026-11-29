@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.services.base import BaseModuleService
-from app.store import store
+from app.services.inbound_evidence import collect_fill_evidence
 
 
 class QualityLabService(BaseModuleService):
@@ -24,12 +24,14 @@ class QualityLabService(BaseModuleService):
                 fid = int(fill_id)
             except (ValueError, TypeError):
                 return False, f"关联灌装批次 ID 无效：{fill_id}"
-            if not store.exists("filling_line", fid):
+            # 统一核对入口：一次取齐该灌装批次的整组检测依据
+            evidence = collect_fill_evidence(fid)
+            filling = evidence.filling
+            if filling is None or filling.get("status") == "已撤回":
                 return False, f"关联灌装批次 {fid} 不存在或已被撤回"
 
             # 检查标签是否已有对应的审核记录
-            label_records = store.find_by_field("label_design", "关联灌装批次", str(fill_id))
-            if not label_records:
+            if not evidence.labels:
                 return False, f"灌装批次 {fid} 尚未提交标签审核，请先完成标签设计"
         return True, ""
 
@@ -41,11 +43,13 @@ class QualityLabService(BaseModuleService):
                     fid = int(fill_id)
                 except (ValueError, TypeError):
                     return False, f"关联灌装批次 ID 无效：{fill_id}"
-                if not store.exists_confirmed("filling_line", fid):
+                # 统一核对入口：签发报告依然要求有已确认标签
+                evidence = collect_fill_evidence(fid)
+                filling = evidence.filling
+                if filling is None or filling.get("status") != "已确认":
                     return False, f"关联灌装批次 {fid} 未确认，请先确认灌装批次后再签发报告"
 
                 # 检查标签是否已审核通过
-                label_records = store.find_by_field("label_design", "关联灌装批次", str(fid))
-                if not any(r.get("status") == "已确认" for r in label_records):
+                if evidence.confirmed_label is None:
                     return False, f"灌装批次 {fid} 的标签尚未审核通过，请先完成标签审核后再签发检测报告"
         return True, ""
